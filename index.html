@@ -154,10 +154,11 @@ if(CONFIGURED)onAuthStateChanged(auth,u=>{unsubs.forEach(f=>f());unsubs=[];authe
   unsubs.push(onSnapshot(collection(db,'expenses'),s=>{D.exp=s.docs.map(d=>({id:d.id,...d.data()}));render()},e=>alert('Expenses: '+e.code)));unsubs.push(onSnapshot(doc(db,'settings','recurring'),s=>{D.rec=s.exists()?s.data().amts||{}:{};drawRec()},e=>{}));
   unsubs.push(onSnapshot(doc(db,'settings','library'),s=>{if(s.exists()&&s.data().seats!=null){SEATS=+s.data().seats||0;drawSeats()}},e=>{}));unsubs.push(onSnapshot(collection(db,'approvals'),s=>{D.apr=s.docs.map(d=>({id:d.id,...d.data()}));render()},e=>alert('Approvals: '+e.code)))}
  else{ROLE='user';D={students:[],pay:[],exp:[],rec:{},trash:[],apr:[]}}render()});
-const cyc=s=>{let n=0;while(addM(s.joined||today(),n)<today()&&n<600)n++;return n};
+const cd=(s,c)=>{let j=s.joined||today(),b=0;for(const r of s.re||[])if(r.n<=c){b=r.n;j=r.d}return addM(j,c-b)};
+const cyc=s=>{let n=0;while(cd(s,n)<today()&&n<600)n++;return n};
 const cc=(s,c)=>s.adj&&s.adj[c]!=null?s.adj[c]:s.fee;
-const paidOf=s=>{let n=0;if(s.paid!=null)n=s.paid;else while(s.due&&addM(s.joined||today(),n)<s.due&&n<600)n++;while(s.adj&&s.adj[n]===0&&n<600)n++;return n};
-const dueOf=s=>{const j=s.joined||today(),d=addM(j,paidOf(s));return d<j?j:d};
+const paidOf=s=>{let n=0;if(s.paid!=null)n=s.paid;else while(s.due&&cd(s,n)<s.due&&n<600)n++;while(s.adj&&s.adj[n]===0&&n<600)n++;return n};
+const dueOf=s=>{const j=s.joined||today(),d=cd(s,paidOf(s));return d<j?j:d};
 const pcyc=s=>{const r=[];if(!s.active)return r;const e=cyc(s)-(s.extra||0);for(let c=paidOf(s);c<e;c++)if(cc(s,c)>0)r.push(c);return r};
 const pmonths=s=>pcyc(s).length;
 function overdue(s){return pmonths(s)>0?diff(today(),dueOf(s)):0}
@@ -192,9 +193,9 @@ function collect(id){const s=D.students.find(x=>x.id===id),pm=pmonths(s),pe=pend
 async function savePay(id){const s=D.students.find(x=>x.id===id),amt=+$('p_amt').value;if(!(amt>0))return alert('Enter an amount');const{m,r}=payCalc(s,amt);
  try{const b=writeBatch(db);const pr=doc(collection(db,'payments')),pd0={studentId:id,studentName:s.name,amt,months:m,mode:$('p_mode').value,date:$('p_date').value||today()};b.set(pr,{...pd0,createdAt:serverTimestamp()});
   b.update(doc(db,'students',id),m>0?{paid:paidOf(s)+m+(s.extra||0),extra:0,credit:r}:{credit:r});await b.commit();$('dg').close();if(confirm('Payment saved. Send WhatsApp receipt to the student?'))rcSend({...pd0,id:pr.id},{...s,paid:paidOf(s)+m+(m>0?(s.extra||0):0),extra:m>0?0:s.extra,credit:r})}catch(e){alert(e.code||e.message)}}
-const clen=(s,c)=>diff(addM(s.joined,c+1),addM(s.joined,c));
+const clen=(s,c)=>diff(addM(cd(s,c),1),cd(s,c));
 function adjust(id){const s=D.students.find(x=>x.id===id),p0=paidOf(s),e=Math.min(Math.max(cyc(s),p0)+1,p0+12);let o='';
- for(let c=p0;c<e;c++)o+=`<option value="${c}">${addM(s.joined,c)} cycle (currently ${inr(cc(s,c))})</option>`;
+ for(let c=p0;c<e;c++)o+=`<option value="${c}">${cd(s,c)} cycle (currently ${inr(cc(s,c))})</option>`;
  $('dgc').innerHTML=`<h3>Fee adjust: ${esc(s.name)}</h3><div class="f"><div><label>Billing month</label><select id="a_c" onchange="adjPrev('${id}')">${o}</select></div><div><label>Action</label><select id="a_t" onchange="adjPrev('${id}')"><option value="full">Full fee (${inr(s.fee)})</option><option value="waive">Waive off (₹0)</option><option value="days">Attended only some days (prorate)</option></select></div><div><label>Days attended</label><input id="a_d" type="number" min="1" value="15" oninput="adjPrev('${id}')"></div><div><label>Fee for this month (₹)</label><input id="a_amt" type="number" min="0"></div></div><p id="a_p" style="font-size:.85rem;color:var(--mu)"></p>${ROLE==='approver'?'':'<p class="mu">This change will be sent to the approver and applied only after approval.</p>'}<button class="btn s" onclick="saveAdj('${id}')">Save</button> <button class="btn o s" onclick="info('${id}')">Cancel</button>`;adjPrev(id);openDg()}
 function adjPrev(id){const s=D.students.find(x=>x.id===id),c=+$('a_c').value,t=$('a_t').value,len=clen(s,c),d=Math.min(+$('a_d').value||0,len);$('a_d').disabled=t!=='days';
  $('a_amt').value=t==='waive'?0:t==='days'?Math.round(s.fee*d/len):s.fee;
@@ -202,13 +203,13 @@ function adjPrev(id){const s=D.students.find(x=>x.id===id),c=+$('a_c').value,t=$
 function adjUpdate(s,c,amt,note){const s2={...s,adj:{...(s.adj||{}),[c]:amt}},{m,r}=payCalc(s2,0),u={['adj.'+c]:amt,['adjn.'+c]:note};if(m>0){u.paid=paidOf(s2)+m+(s.extra||0);u.extra=0;u.credit=r}return u}
 async function requestChange(type,s,data,summary){await addDoc(collection(db,'approvals'),{type,studentId:s.id,studentName:s.name,data,summary,status:'pending',requestedBy:auth.currentUser.uid,requestedByEmail:auth.currentUser.email||'',requestedAt:serverTimestamp()})}
 async function saveAdj(id){const s=D.students.find(x=>x.id===id),c=+$('a_c').value,t=$('a_t').value,amt=Math.max(0,+$('a_amt').value||0),note=t==='waive'?'waive off':t==='days'?$('a_d').value+' days':(amt===s.fee?'full fee':'custom fee');
- try{if(ROLE!=='approver'){await requestChange('adjust',s,{c,amt,note},s.name+': '+addM(s.joined,c)+' cycle fee '+inr(cc(s,c))+' → '+inr(amt)+' ('+note+')');alert('Request sent to the approver. The change will apply only after approval.');return info(id)}
+ try{if(ROLE!=='approver'){await requestChange('adjust',s,{c,amt,note},s.name+': '+cd(s,c)+' cycle fee '+inr(cc(s,c))+' → '+inr(amt)+' ('+note+')');alert('Request sent to the approver. The change will apply only after approval.');return info(id)}
   await updateDoc(doc(db,'students',id),adjUpdate(s,c,amt,note));info(id)}catch(e){alert(e.code||e.message)}}
 function applyReq(s,a){const d=a.data||{};
  if(a.type==='joined')return{u:{joined:d.newJoined}};
  if(a.type==='fee')return{u:{fee:d.newFee}};
  if(a.type==='stu_del')return{u:{deleted:true,deletedAt:today()}};
- if(a.type==='due'){if(d.newDue<s.joined)return{err:'The requested due date is earlier than the admission date, so it cannot be applied.'};let n=0;while(addM(s.joined,n)<d.newDue&&n<600)n++;return{u:{paid:n,extra:0}}}
+ if(a.type==='due'){if(d.newDue<s.joined)return{err:'The requested due date is earlier than the admission date, so it cannot be applied.'};let n=0;while(cd(s,n)<d.newDue&&n<600)n++;return{u:{paid:n,extra:0}}}
  if(a.type==='adjust'){if(d.c<paidOf(s))return{err:'That month is already paid or passed, so this adjustment can no longer be applied.'};return{u:adjUpdate(s,d.c,d.amt,d.note)}}
  if(a.type==='adj_remove')return{u:{['adj.'+d.c]:deleteField(),['adjn.'+d.c]:deleteField(),...adjDel(s,d.c)}};
  if(a.type==='pay_edit'||a.type==='pay_del'){const o=D.pay.find(x=>x.id===d.pid);if(!o)return{err:'This payment no longer exists.'};const r={pid:d.pid};
@@ -230,8 +231,8 @@ function drawApr(){if(!authed||!$('aprl'))return;const L=[...D.apr].sort((a,b)=>
 Object.assign(window,{decide,aPrev:()=>{apg--;drawApr()},aNext:()=>{apg++;drawApr()}});
 function adjDel(s,c){const p=paidOf(s);if(!(c<p))return{};let cr=s.credit||0;for(let k=c;k<p;k++)cr+=cc(s,k);const adj={...(s.adj||{})};delete adj[c];const s2={...s,adj,paid:c,credit:cr},{m,r}=payCalc(s2,0);return{paid:paidOf(s2)+m,credit:r}}
 async function delAdj(id,c){const s=D.students.find(x=>x.id===id);if(!confirm('Remove this adjustment? That month goes back to the full fee of '+inr(s.fee)+'.'))return;
- try{if(ROLE!=='approver'){await requestChange('adj_remove',s,{c},s.name+': remove adjustment on the '+addM(s.joined,c)+' cycle (fee back to '+inr(s.fee)+')');alert('Request sent to the approver. The change will apply only after approval.');return info(id)}await updateDoc(doc(db,'students',id),{['adj.'+c]:deleteField(),['adjn.'+c]:deleteField(),...adjDel(s,c)});info(id)}catch(e){alert(e.code||e.message)}}
-function adjl(s){const k=Object.keys(s.adj||{}).sort((a,b)=>a-b);return k.length?`<h4 style="margin:10px 0 4px">Fee adjustments</h4>`+k.map(c=>`<div>${addM(s.joined,+c)} cycle: ${inr(s.adj[c])} (${esc((s.adjn||{})[c]||'')})${s.deleted?'':` <button class="btn r s" onclick="delAdj('${s.id}',${c})">Remove</button>`}</div>`).join(''):''}
+ try{if(ROLE!=='approver'){await requestChange('adj_remove',s,{c},s.name+': remove adjustment on the '+cd(s,c)+' cycle (fee back to '+inr(s.fee)+')');alert('Request sent to the approver. The change will apply only after approval.');return info(id)}await updateDoc(doc(db,'students',id),{['adj.'+c]:deleteField(),['adjn.'+c]:deleteField(),...adjDel(s,c)});info(id)}catch(e){alert(e.code||e.message)}}
+function adjl(s){const k=Object.keys(s.adj||{}).sort((a,b)=>a-b);return k.length?`<h4 style="margin:10px 0 4px">Fee adjustments</h4>`+k.map(c=>`<div>${cd(s,+c)} cycle: ${inr(s.adj[c])} (${esc((s.adjn||{})[c]||'')})${s.deleted?'':` <button class="btn r s" onclick="delAdj('${s.id}',${c})">Remove</button>`}</div>`).join(''):''}
 function revPay(s,a){let p=paidOf(s),t=Math.round(((s.credit||0)-a)*100)/100;while(t<-1e-9&&p>0){p--;t=Math.round((t+cc(s,p))*100)/100}return{p,t:t<0?0:t}}
 function editPay(pid){const o=D.pay.find(x=>x.id===pid);if(!o)return;const back=o.studentId&&D.students.some(x=>x.id===o.studentId)?`info('${o.studentId}')`:`document.getElementById('dg').close()`;
  $('dgc').innerHTML=`<h3>Payment edit: ${esc(o.studentName||'')}</h3><div class="f"><div><label>Payment date</label><input id="pe_date" type="date" value="${o.date}"></div><div><label>Amount (₹)</label><input id="pe_amt" type="number" min="1" value="${o.amt}"></div><div><label>Mode</label><select id="pe_mode">${['Cash','UPI','Other','Import'].map(x=>`<option${x===o.mode?' selected':''}>${x}</option>`).join('')}</select></div></div><p style="font-size:.8rem;color:var(--mu)">Changing the amount automatically recalculates the student's due date and pending balance.${ROLE==='approver'?'':' Your change will be sent to the approver and applied only after approval.'}</p><button class="btn s" onclick="savePayEdit('${pid}')">Save</button> <button class="btn o s" onclick="${back}">Cancel</button> <button class="btn r s" onclick="delPay('${pid}')">Delete payment</button>`;openDg()}
@@ -307,7 +308,7 @@ function impPlan(st,fd,bs){const mk=[bs.slice(0,7),addM(bs,1).slice(0,7)];let p=
 const billStart=()=>($('bm').value||'2026-08')+'-01';
 async function resetBilling(){if(ROLE!=='approver')return alert('Only the approver can change the billing start for existing students.');const st=billStart(),L=D.students.filter(s=>s.joined&&s.joined<st);if(!L.length)return alert('No students found');
  if(!confirm('Billing will start from '+st.slice(0,7)+' for '+L.length+' students (earlier months are treated as paid). Continue?'))return;
- try{for(let i=0;i<L.length;i+=400){const b=writeBatch(db);L.slice(i,i+400).forEach(s=>{let n=0;while(addM(s.joined,n)<st&&n<600)n++;b.update(doc(db,'students',s.id),{paid:n,extra:0,credit:0})});await b.commit()}alert('Done: '+L.length+' students updated')}catch(e){alert(e.code||e.message)}}
+ try{for(let i=0;i<L.length;i+=400){const b=writeBatch(db);L.slice(i,i+400).forEach(s=>{let n=0;while(cd(s,n)<st&&n<600)n++;b.update(doc(db,'students',s.id),{paid:n,extra:0,credit:0})});await b.commit()}alert('Done: '+L.length+' students updated')}catch(e){alert(e.code||e.message)}}
 Object.assign(window,{payPrev,savePay,resetBilling,adjust,adjPrev,saveAdj,delAdj});
 
 const FF=[['name','Name *'],['gender','Gender','sel',['Male','Female','Other']],['father','Father name'],['mother','Mother name'],['phone','Mobile no *','tel'],['phone2','Contact number','tel'],['dob','Date of birth','date'],['email','Email id','email'],['address','Address'],['aadhar4','Aadhaar last 4 digits'],['joined','Admission date','date'],['shift','Shift','list',['8:00 AM - 2:00 PM','2:00 PM - 8:00 PM','8:00 AM - 8:00 PM']],['prep','Preparing for','list',['UP Police','SSC','Railway','Others']],['seat','Seat no.'],['fee','Monthly fee (₹)','number'],['pd','First month fee','pd']];
@@ -365,7 +366,7 @@ async function importXlsx(){const file=$('xf').files[0];if(!file)return alert('P
    const t=x=>String(o[x]||'').trim(),old=ex.get(phone);
    if(old){if(!upd){skip++;continue}const u={},sv=(k,v)=>{if(v!==''&&v!=null)u[k]=v},st=t('status');
     sv('name',t('name'));sv('gender',t('gender'));sv('father',t('father'));sv('mother',t('mother'));sv('phone2',t('phone2').replace(/\D/g,'').slice(-10));sv('dob',pdte(o.dob));sv('email',t('email'));sv('address',t('address'));sv('aadhar4',t('aadhar4').replace(/\D/g,'').slice(-4));sv('aadharUrl',t('aadharUrl'));sv('photoUrl',t('photoUrl'));sv('shift',t('shift'));sv('prep',t('prep'));sv('seat',t('seat'));if(+o.fee>0&&ROLE==='approver')u.fee=+o.fee;if(ROLE==='approver')sv('joined',pdte(o.joined));if(st)u.active=!/^(not|in)/i.test(st);
-    const dd=ROLE==='approver'?pdte(o.due):'';if(dd){const jn=u.joined||old.joined;let n=0;while(addM(jn,n)<dd&&n<600)n++;u.paid=n;u.extra=0}
+    const dd=ROLE==='approver'?pdte(o.due):'';if(dd){const jn=u.joined||old.joined;let n=0;while(cd({...old,joined:jn},n)<dd&&n<600)n++;u.paid=n;u.extra=0}
     if(Object.keys(u).length)ups.push([old.id,u]);else skip++;continue}
    if(!name){skip++;continue}
    const joined=pdte(o.joined)||today();
@@ -397,7 +398,7 @@ async function saveEdit(id){const s=D.students.find(x=>x.id===id),g=k=>$('e_'+k)
   let dreq=null,freq=null;if(ROLE!=='approver'){if(u.due&&u.due!==dueOf(s)){dreq=u.due;u.due=dueOf(s)}if(u.fee!==s.fee){freq=u.fee;u.fee=s.fee}}
   {const jn=u.joined||s.joined,od=dueOf(s),same=u.due===od;
   if(same){u.paid=paidOf(s);u.extra=s.extra||0}
-  else{let dd=u.due||od;if(dd<jn){alert('Next due date cannot be earlier than the admission date ('+jn+'). It has been set to the admission date.');dd=jn}let n=0;while(addM(jn,n)<dd&&n<600)n++;u.paid=n;u.extra=0}
+  else{let dd=u.due||od;if(dd<jn){alert('Next due date cannot be earlier than the admission date ('+jn+'). It has been set to the admission date.');dd=jn}let n=0;while(cd({...s,joined:jn},n)<dd&&n<600)n++;u.paid=n;u.extra=0}
   delete u.due}u.aadhar4=u.aadhar4.replace(/\D/g,'').slice(-4);
   await Promise.all(Object.values(IMGP));const fl={};
   if(IMG.e_photo)fl.photo=IMG.e_photo;if(IMG.e_aadf){fl.aadharFront=IMG.e_aadf;fl.aadhar=deleteField()}if(IMG.e_aadb)fl.aadharBack=IMG.e_aadb;
@@ -407,7 +408,25 @@ async function saveEdit(id){const s=D.students.find(x=>x.id===id),g=k=>$('e_'+k)
   info(id)}catch(e){$('eem').textContent='';alert('Could not save: '+(e.code||e.message))}}
 Object.assign(window,{edit,saveEdit});
 
-async function toggle(id){const s=D.students.find(x=>x.id===id);try{await updateDoc(doc(db,'students',id),{active:!s.active})}catch(e){alert(e.code)}}
+async function toggle(id){const s=D.students.find(x=>x.id===id);if(!s)return;
+ if(s.active){$('dgc').innerHTML=`<h3>Inactive: ${esc(s.name)}</h3><div class="f"><div><label>Kis date se band hua</label><input id="ia_d" type="date" value="${today()}"></div></div><br><button class="btn s" id="ia_ok">Inactive karein</button>`;
+  $('ia_ok').onclick=async()=>{const l=$('ia_d').value;if(!l||l<s.joined||l>today())return alert('Date admission aur aaj ke beech ki honi chahiye.');try{await updateDoc(doc(db,'students',id),{active:false,inactiveFrom:l});$('dg').close()}catch(e){alert(e.code||e.message)}};return openDg()}
+ const left=s.inactiveFrom||(dueOf(s)<today()?dueOf(s):today());
+ $('dgc').innerHTML=`<h3>Activate: ${esc(s.name)}</h3><div class="f"><div><label>Kis date se band tha</label><input id="ra_l" type="date" value="${left}"></div><div><label>Kis date se active hua</label><input id="ra_d" type="date" value="${today()}"></div></div><p class="mu">Band hone ki date se active date tak ki koi fee nahi lagegi. Usse pehle ka baaki juda rahega (aadhe mahine ka hisaab dino se).</p><button class="btn s" id="ra_ok">Is date se active karein</button> <button class="btn o s" id="ra_keep">Galti se band hua tha (purani date rakhein)</button>`;
+ const save=async u=>{try{await updateDoc(doc(db,'students',id),{active:true,inactiveFrom:deleteField(),...u});$('dg').close()}catch(e){alert(e.code||e.message)}};
+ $('ra_keep').onclick=()=>save({});
+ $('ra_ok').onclick=()=>{const l=$('ra_l').value,d=$('ra_d').value;if(!l||!d||d<l||d<s.joined)return alert('Dates sahi bharein: active date, band hone ki date se pehle nahi ho sakti.');
+  const p=paidOf(s);let n=p;while(cd(s,n)<l&&n<600)n++;
+  /* advance paid beyond the inactive date: give those unused days back after the activation date */
+  let start=d;const spare=n===p?diff(cd(s,p),l):0;if(spare>0){const x=new Date(d+'T00:00:00');x.setDate(x.getDate()+spare);start=iso(x)}
+  const u={paid:p,re:[...(s.re||[]).filter(r=>r.n<n),{n,d:start}]};
+  /* unpaid month in which the student left: charge only the days before the inactive date */
+  if(n>p){const c=n-1,from=cd(s,c),len=diff(addM(from,1),from),used=diff(l,from);
+   if(used<len){const amt=Math.round(cc(s,c)*used/len);u['adj.'+c]=amt;u['adjn.'+c]=used+' days (inactive '+l+')';
+    const{m,r}=payCalc({...s,adj:{...(s.adj||{}),[c]:amt}},0);if(m>0){u.paid=Math.min(p+m,n);u.credit=r}}}
+  Object.keys(s.adj||{}).filter(c=>+c>=n).forEach(c=>{u['adjOld.'+d+'_'+c]=s.adj[c];u['adj.'+c]=deleteField();u['adjn.'+c]=deleteField()});
+  save(u)};
+ openDg()}
 async function del(id){if(!confirm('Move this student to the Recycle Bin? Details and fee history are kept, and you can restore them anytime.'))return;try{if(ROLE!=='approver'){const s=D.students.find(x=>x.id===id);await requestChange('stu_del',s,{},s.name+': move to the Recycle Bin');return alert('Request sent to the approver. The student moves to the Recycle Bin only after approval.')}await updateDoc(doc(db,'students',id),{deleted:true,deletedAt:today()})}catch(e){alert(e.code||e.message)}}
 async function restoreStu(id){try{await updateDoc(doc(db,'students',id),{deleted:false,deletedAt:deleteField()});$('dg').close()}catch(e){alert(e.code||e.message)}}
 async function purge(id){const s=D.trash.find(x=>x.id===id);if(!confirm('Permanently delete '+(s?s.name:'this student')+'? Their details and uploaded documents cannot be recovered. Past payment records stay in the fee history.'))return;
@@ -556,4 +575,69 @@ buildForm();buildExp();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 if(matchMedia('(display-mode: standalone)').matches||/[?&]app=1/.test(location.search))go('admin');
 window.pgPrev=()=>{pgn--;draw()};window.pgNext=()=>{pgn++;draw()};window.search=()=>{pgn=0;draw()};
+
+/* ===== Added from Asaan Library (read-only on existing data; backup/Drive code untouched) ===== */
+function drawReceipt(p,nd){
+ const c=document.createElement('canvas');c.width=840;c.height=1000;const g=c.getContext('2d'),F='system-ui,"Segoe UI","Noto Sans","Noto Sans Devanagari",sans-serif';
+ const txt=(t,x,y,size,w,col,al,maxW)=>{let z=size;g.font=w+' '+z+'px '+F;if(maxW)while(z>18&&g.measureText(t).width>maxW){z-=2;g.font=w+' '+z+'px '+F}g.fillStyle=col;g.textAlign=al;g.fillText(t,x,y)};
+ const row=(lab,val,y)=>{txt(lab,60,y,24,'400','#667069','left');txt(val,780,y,30,'700','#1b211e','right',480);g.fillStyle='#dde2dc';g.fillRect(60,y+24,720,2)};
+ g.fillStyle='#fff';g.fillRect(0,0,840,1000);
+ g.fillStyle='#1d5a47';g.fillRect(0,0,840,170);
+ txt('Nirmal Library, Bidhuna',420,90,44,'700','#fff','center',760);txt('FEE RECEIPT',420,138,26,'600','#cfe3da','center');
+ txt('Receipt no',60,235,22,'400','#667069','left');txt(rno(p),60,272,32,'700','#1b211e','left');
+ txt('Date',780,235,22,'400','#667069','right');txt(String(p.date),780,272,32,'700','#1b211e','right');
+ g.fillStyle='#dde2dc';g.fillRect(60,305,720,2);
+ row('Student',p.studentName,375);row('Payment mode',p.mode||'',455);if(nd)row('Next due date',String(nd),535);
+ g.fillStyle='#e9f1ed';g.fillRect(60,630,720,170);
+ txt('Amount received',420,685,24,'400','#667069','center');txt(inr(p.amt),420,770,76,'700','#1d5a47','center',680);
+ txt('Thank you! Dhanyawad',420,885,32,'600','#1b211e','center');
+ txt('This is a computer-generated receipt. No signature is required.',420,940,20,'400','#667069','center',760);
+ return c}
+function jpgToPdf(jpg,w,h,pw,ph){const enc=new TextEncoder(),parts=[],off=[];let len=0;
+ const push=x=>{const b=typeof x==='string'?enc.encode(x):x;parts.push(b);len+=b.length};
+ const obj=(n,body)=>{off[n]=len;push(n+' 0 obj\n'+body+'\nendobj\n')};
+ push('%PDF-1.4\n');
+ obj(1,'<< /Type /Catalog /Pages 2 0 R >>');obj(2,'<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+ obj(3,'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+pw+' '+ph+'] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>');
+ const cs='q '+pw+' 0 0 '+ph+' 0 0 cm /Im0 Do Q';obj(4,'<< /Length '+cs.length+' >>\nstream\n'+cs+'\nendstream');
+ off[5]=len;push('5 0 obj\n<< /Type /XObject /Subtype /Image /Width '+w+' /Height '+h+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+jpg.length+' >>\nstream\n');push(jpg);push('\nendstream\nendobj\n');
+ const x=len;let t='xref\n0 6\n0000000000 65535 f \n';for(let i=1;i<=5;i++)t+=String(off[i]).padStart(10,'0')+' 00000 n \n';
+ push(t+'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+x+'\n%%EOF');
+ const out=new Uint8Array(len);let q=0;for(const b of parts){out.set(b,q);q+=b.length}return out}
+async function rcPdf(p,nd){const c=drawReceipt(p,nd),blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.92));
+ return new File([jpgToPdf(new Uint8Array(await blob.arrayBuffer()),c.width,c.height,420,500)],'Receipt-'+rno(p)+'.pdf',{type:'application/pdf'})}
+
+const sendText=window.rcpt;
+window.rcpt=pid=>{if(!D.pay.some(x=>x.id===pid))return;$('dgc').innerHTML=`<h3>Fee receipt</h3><button class="btn" id="r_t">WhatsApp message</button> <button class="btn o" id="r_p">PDF receipt</button>`;
+ $('r_t').onclick=()=>sendText(pid);$('r_p').onclick=()=>pdfSend(pid);if(!$('dg').open)$('dg').showModal()};
+async function pdfSend(pid){const p=D.pay.find(x=>x.id===pid);if(!p)return;const s=D.students.find(x=>x.id===p.studentId)||D.trash.find(x=>x.id===p.studentId);
+ try{const f=await rcPdf(p,s?dueOf(s):'');
+  if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:'Fee receipt'});return}catch(e){if(e.name==='AbortError')return}}
+  const u=URL.createObjectURL(f),l=document.createElement('a');l.href=u;l.download=f.name;document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);
+  alert('PDF saved. Ise WhatsApp chat mein attach karke bhej dein.')}catch(e){alert('PDF receipt nahi ban paya.')}}
+
+/* shift-wise seats: blank or unknown shift counts as full day */
+const SHF=['8:00 AM - 2:00 PM','2:00 PM - 8:00 PM','8:00 AM - 8:00 PM'],cov=v=>v===SHF[0]?['M']:v===SHF[1]?['E']:['M','E'];
+const onSeat=n=>D.students.filter(s=>s.active&&nk(s.seat)===nk(n));
+drawSeats=function(){const g=$('sc_g');if(!g||!authed)return;const n=$('sc_n');if(document.activeElement!==n)n.value=SEATS||'';let free=0,part=0,h='';
+ for(let i=1;i<=SEATS;i++){const l=onSeat(i),t=new Set(l.flatMap(s=>cov(s.shift))),names=esc(l.map(s=>s.name+' ('+(s.shift||'shift not set')+')').join(', '));
+  if(!t.size){free++;h+=`<button class="btn o s" onclick="pickSeat(${i})">${i}</button>`}
+  else if(t.size===1){part++;const m=t.has('M');h+=`<button class="btn o s" title="${names}" onclick="pickSeat(${i})">${i} · ${m?'Evening':'Morning'} free</button>`}
+  else h+=`<button class="btn s" title="${names}" onclick="info('${l[0].id}')">${i}</button>`}
+ g.innerHTML=h||'<span class="mu">Total seats likhkar Save dabayein.</span>';
+ const off=D.students.filter(s=>s.active&&s.seat&&!(/^\d+$/.test(nk(s.seat))&&+s.seat>=1&&+s.seat<=SEATS)).length;
+ $('sc_s').textContent=SEATS?`${SEATS} seats: ${free} free, ${part} half free, ${SEATS-free-part} full`+(off?`. ${off} active student(s) ki seat is map par nahi hai.`:''):''};
+window.pickSeat=pickSeat=function(n){buildForm();$('f_seat').value=n;const t=new Set(onSeat(n).flatMap(s=>cov(s.shift)));if(t.size===1)$('f_shift').value=SHF[t.has('M')?1:0];$('am').textContent='';$('adm').showModal()};
+const clash=(seat,sh,self)=>nk(seat)?onSeat(seat).find(s=>s.id!==self&&cov(s.shift).some(c=>cov(sh).includes(c))):null;
+const guard=(pre,fn)=>async(...x)=>{const c=clash($(pre+'seat').value,$(pre+'shift').value,pre==='e_'?x[0]:'');if(c&&!confirm('Seat '+c.seat+' is shift mein '+c.name+' ke paas hai. Phir bhi save karein?'))return;return fn(...x)};
+if(window.admit)window.admit=guard('f_',window.admit);
+if(window.saveEdit)window.saveEdit=guard('e_',window.saveEdit);
+
+/* week-wise income and expense, current month */
+const baseCharts=charts;
+charts=function(){baseCharts();if(!authed||!$('charts'))return;let c=$('wk');if(!c){c=document.createElement('div');c.id='wk';c.className='c';c.style.marginBottom='16px';$('charts').after(c)}
+ const m=today().slice(0,7),w=[0,0,0,0,0].map(()=>[0,0]),put=(L,k)=>L.forEach(x=>{if((x.date||'').startsWith(m))w[Math.floor((+x.date.slice(8,10)-1)/7)][k]+=+x.amt||0});put(D.pay,0);put(D.exp,1);
+ c.innerHTML='<h3>Week-wise, this month</h3><div class="tw"><table><tr><th>Dates</th><th>Fee collected</th><th>Expenses</th><th>Net</th></tr>'+w.map((r,i)=>`<tr><td>${i*7+1}–${i<4?i*7+7:'end'}</td><td>${inr(r[0])}</td><td>${inr(r[1])}</td><td>${inr(r[0]-r[1])}</td></tr>`).join('')+'</table></div>'};
+
+if(authed)render();
 </script></body></html>
